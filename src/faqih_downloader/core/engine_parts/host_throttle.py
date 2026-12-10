@@ -25,22 +25,15 @@ def extract_host(url_or_host: str) -> str:
         return ""
 
 
-def parse_retry_after(
-    header_value: Optional[str],
-    default_sec: float = 25.0,
-    min_sec: float = 5.0,
-    max_sec: float = 120.0,
-) -> float:
+def parse_retry_after(header_value: Optional[str], default_sec: float = 25.0, min_sec: float = 5.0, max_sec: float = 120.0) -> float:
     """Parses Retry-After (numeric seconds or RFC 7231 HTTP-date) clamped to [min_sec, max_sec]."""
     low = float(min_sec)
     high = max(low, float(max_sec))
     fallback = max(low, min(high, float(default_sec)))
 
-    if not isinstance(header_value, str):
+    if not isinstance(header_value, str) or not header_value.strip():
         return fallback
     raw = header_value.strip()
-    if not raw:
-        return fallback
 
     try:
         seconds = float(raw)
@@ -129,7 +122,7 @@ class HostThrottleRegistry:
         retry_after_header: Optional[str] = None,
         default_cooldown: float = 25.0,
     ) -> Tuple[float, int]:
-        """Records an HTTP 429/503 throttle, sets host cooldown, and lowers connection cap via AIMD."""
+        """Records HTTP 429/503 throttle, coalescing active-cooldown waves and stepping down via multiplicative decrease."""
         req_max = max(1, int(requested_max))
         key = extract_host(host)
         eff_min = min(5.0, max(0.0, float(default_cooldown)))
@@ -142,8 +135,12 @@ class HostThrottleRegistry:
         floor_limit = 1 if req_max == 1 else min(2, req_max)
         with self._lock:
             st = self._hosts.setdefault(key, _HostState())
+            if st.effective_limit is not None and now < st.cooldown_until:
+                st.cooldown_until = max(st.cooldown_until, now + cooldown_sec)
+                st.clean_bytes = 0
+                return cooldown_sec, max(1, min(req_max, st.effective_limit))
             cur = min(st.effective_limit, req_max) if st.effective_limit is not None else req_max
-            new_limit = max(floor_limit, max(cur // 2, cur - 2))
+            new_limit = max(floor_limit, min(cur // 2, cur - 1) if cur > 4 else cur - 2)
             st.effective_limit = new_limit
             st.cooldown_until = max(st.cooldown_until, now + cooldown_sec)
             st.last_throttle_or_step_mono = now
@@ -207,13 +204,11 @@ class HostThrottleRegistry:
         """Clears throttling state for a single host."""
         key = extract_host(host)
         if key:
-            with self._lock:
-                self._hosts.pop(key, None)
+            with self._lock: self._hosts.pop(key, None)
 
     def clear(self) -> None:
         """Clears throttling state for all hosts."""
-        with self._lock:
-            self._hosts.clear()
+        with self._lock: self._hosts.clear()
 
 
 GLOBAL_HOST_THROTTLE = HostThrottleRegistry()

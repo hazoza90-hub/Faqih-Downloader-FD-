@@ -106,11 +106,13 @@ class EngineLifecycleMixin:
             self._pause_event.clear()
             incomplete = [c for c in self.chunks if not c.is_completed and c.status != "failed"]
             wt = getattr(self, "_worker_threads", {})
+            eff_max = getattr(self, "effective_max_connections", self.max_connections)
             active_cnt = sum(1 for c in incomplete if wt.get(c.chunk_id) is not None and wt[c.chunk_id].is_alive())
             for c in incomplete:
                 t = wt.get(c.chunk_id)
                 if t is None or not t.is_alive():
-                    if active_cnt >= self.max_connections and c.status == "pending":
+                    if active_cnt >= eff_max:
+                        c.status = "pending"
                         continue
                     c.status = "active"
                     self._spawn_worker(c)

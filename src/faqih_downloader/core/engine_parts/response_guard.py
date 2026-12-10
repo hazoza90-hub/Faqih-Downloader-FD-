@@ -124,8 +124,6 @@ def validate_response_not_html(
     html_ct = is_html_content_type(content_type)
     html_body = looks_like_html_payload(first_bytes)
     if html_ct or html_body:
-        if expected_range and status_code == 200:
-            raise HtmlProtectionError(HTML_PROTECTION_MESSAGE)
         raise HtmlProtectionError(HTML_PROTECTION_MESSAGE)
 
 

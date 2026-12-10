@@ -32,6 +32,7 @@ from .response_guard import (
     validate_response_not_html,
 )
 from .network_monitor import (
+    PrematureEOFError,
     is_transient_network_error,
     default_network_probe,
     coordinate_outage_wait,
@@ -225,10 +226,10 @@ class EngineChunkWorkerMixin:
                 return
             resp = raw_resp = conn = conn_key = out_file = None
             seg_bytes_read, current_url = 0, self.url
-            host_key = getattr(self, "_host", "") or extract_host(current_url)
 
             try:
                 while not self._is_stopped():
+                    host_key = getattr(self, "_host", "") or extract_host(current_url)
                     in_cd = reg.remaining_cooldown(host_key) > 0.0
                     in_outage = outage_evt is not None and outage_evt.is_set()
                     eff_max = getattr(self, "effective_max_connections", self.max_connections)
@@ -237,21 +238,16 @@ class EngineChunkWorkerMixin:
                     if in_cd or in_outage or over_cap:
                         self._close_out_file(out_file); out_file = None
                         self._cleanup_worker_conns(resp, conn); resp = conn = None
-                        if in_cd and not wait_for_host_cooldown(reg, host_key, self._is_stopped, lambda: self._pause_event.is_set() or self.is_paused):
-                            return
-                        if (self._pause_event.is_set() or self.is_paused) and not self._wait_if_paused():
-                            return
-                        if in_outage and not coordinate_outage_wait(self):
-                            return
-                        if over_cap and self._yield_worker_if_throttled(chunk):
-                            return
+                        if in_cd and not wait_for_host_cooldown(reg, host_key, self._is_stopped, lambda: self._pause_event.is_set() or self.is_paused): return
+                        if (self._pause_event.is_set() or self.is_paused) and not self._wait_if_paused(): return
+                        if in_outage and not coordinate_outage_wait(self): return
+                        if over_cap and self._yield_worker_if_throttled(chunk): return
 
                     with chunk.lock:
                         chunk.status = "active"
                         cur_offset, target_end = chunk.current_byte, chunk.end_byte
                         chunk_done = (self.total_size > 0 and cur_offset > target_end) or (self.total_size == 0 and chunk.downloaded_bytes > 0 and chunk.status == "completed")
-                        if chunk_done and self.total_size > 0:
-                            chunk.status = "completed"
+                        if chunk_done and self.total_size > 0: chunk.status = "completed"
                     if chunk_done:
                         try: self._dynamic_split_check()
                         except Exception: pass
@@ -279,10 +275,17 @@ class EngineChunkWorkerMixin:
                         if self.supports_ranges and self.total_size > 0 and req_end is not None:
                             req.add_header("Range", f"bytes={cur_offset}-{req_end}")
                         resp, raw_resp = urllib.request.urlopen(req, timeout=15, context=self.ssl_context), None
+                        r_url = resp.geturl() if callable(getattr(resp, "geturl", None)) else None
+                        if isinstance(r_url, str) and extract_host(r_url):
+                            current_url = r_url
+                            self._host = host_key = extract_host(r_url)
                     else:
                         resp, raw_resp, conn, conn_key, current_url, is_gv = self._open_keepalive_resp(
                             win_url, current_url, cur_offset, req_end, is_gv, req_num, conn, conn_key
                         )
+                        new_host = extract_host(current_url)
+                        if new_host:
+                            self._host = host_key = new_host
 
                     code = resp.getcode()
                     hdr_src = raw_resp if raw_resp is not None else resp
@@ -297,14 +300,12 @@ class EngineChunkWorkerMixin:
                         validate_response_not_html(self.destination_path, self.filename, resp_ct, peek if isinstance(peek, (bytes, bytearray)) else b"", True, 200)
                         raise RuntimeError("Server returned HTTP 200 instead of HTTP 206 for non-zero range")
 
-                    if self._is_stopped():
-                        break
+                    if self._is_stopped(): break
                     with chunk.lock:
                         if self.total_size > 0 and chunk.start_byte + chunk.downloaded_bytes > chunk.end_byte:
                             chunk.status = "completed"
                             return
-                    with self._lock:
-                        self._active_connections.append(resp)
+                    with self._lock: self._active_connections.append(resp)
 
                     BUF_SIZE, paused_break, chunk_done, checked_first_bytes = 262144, False, False, False
                     while not self._is_stopped():
@@ -327,7 +328,7 @@ class EngineChunkWorkerMixin:
                                 paused_break = True
                                 break
                             if expected_seg_bytes is not None and seg_bytes_read < expected_seg_bytes:
-                                raise RuntimeError(f"Premature EOF from server: received {seg_bytes_read:,} of {expected_seg_bytes:,} bytes")
+                                raise PrematureEOFError(f"Premature EOF from server: received {seg_bytes_read:,} of {expected_seg_bytes:,} bytes")
                             if out_file is None and self.total_size == 0 and chunk.downloaded_bytes == 0:
                                 out_file = self._open_chunk_file(chunk)
                             break
@@ -407,7 +408,7 @@ class EngineChunkWorkerMixin:
                     else:
                         self._release_or_close_conn(conn, resp, raw_resp, conn_key, seg_bytes_read, expected_seg_bytes)
                     resp = conn = None
-                    raise RuntimeError(f"Premature EOF from server before chunk completion ({chunk.downloaded_bytes:,}/{cur_chunk_end - chunk.start_byte + 1:,} bytes)")
+                    raise PrematureEOFError(f"Premature EOF from server before chunk completion ({chunk.downloaded_bytes:,}/{cur_chunk_end - chunk.start_byte + 1:,} bytes)")
 
             except Exception as e:
                 if self._pause_event.is_set() or self.is_paused:
@@ -415,6 +416,12 @@ class EngineChunkWorkerMixin:
                     self._cleanup_worker_conns(resp, conn); resp = conn = None
                     if not self._wait_if_paused(): return
                     continue
+                if isinstance(e, urllib.error.HTTPError):
+                    e_url = e.geturl() if callable(getattr(e, "geturl", None)) else getattr(e, "url", None)
+                    if isinstance(e_url, str) and extract_host(e_url):
+                        current_url = e_url
+                        self._host = extract_host(e_url)
+                host_key = getattr(self, "_host", "") or extract_host(current_url)
                 e = normalize_http_error(e)
                 if isinstance(e, (HtmlProtectionError, PermanentHttpError)):
                     if isinstance(e, PermanentHttpError):

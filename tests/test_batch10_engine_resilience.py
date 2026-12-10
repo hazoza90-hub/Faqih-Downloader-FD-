@@ -25,6 +25,8 @@ from faqih_downloader.core.engine_parts import (
     HostThrottleRegistry,
     HtmlProtectionError,
     PermanentHttpError,
+    PrematureEOFError,
+    is_transient_network_error,
     parse_retry_after,
     validate_response_not_html,
 )
@@ -72,24 +74,84 @@ class TestBatch10HostThrottleAnd429_503(unittest.TestCase):
 
     def test_aimd_step_down_and_clean_recovery_ramp_up(self):
         reg = HostThrottleRegistry()
-        cd, eff = reg.record_rate_limit("archive.org", requested_max=8, retry_after_header="0.05", default_cooldown=0.05)
-        self.assertAlmostEqual(cd, 0.05, places=2)
-        self.assertEqual(eff, 6)  # max(2, max(4, 8-2)) = 6
+        cd, eff = reg.record_rate_limit("archive.org", requested_max=8, retry_after_header="0.02", default_cooldown=0.02)
+        self.assertAlmostEqual(cd, 0.02, places=2)
+        self.assertEqual(eff, 4)  # multiplicative decrease: 8 -> 4
 
-        _, eff2 = reg.record_rate_limit("https://archive.org/download/x.zip", requested_max=8, retry_after_header="0.05", default_cooldown=0.05)
-        self.assertEqual(eff2, 4)
+        time.sleep(0.03)
+        _, eff2 = reg.record_rate_limit("https://archive.org/download/x.zip", requested_max=8, retry_after_header="0.02", default_cooldown=0.02)
+        self.assertEqual(eff2, 2)  # 4 -> 2 (floored at min(2, 8) = 2)
 
-        _, eff3 = reg.record_rate_limit("archive.org", requested_max=8, retry_after_header="0.05", default_cooldown=0.05)
-        self.assertEqual(eff3, 2)  # floored at min(2, 8) = 2
+        # Verify 6 -> 3 -> 2 sequence after cooldown expiries
+        _, eff6 = reg.record_rate_limit("six.org", requested_max=6, retry_after_header="0.02", default_cooldown=0.02)
+        self.assertEqual(eff6, 3)
+        time.sleep(0.03)
+        _, eff6_2 = reg.record_rate_limit("six.org", requested_max=6, retry_after_header="0.02", default_cooldown=0.02)
+        self.assertEqual(eff6_2, 2)
 
-        _, single_eff = reg.record_rate_limit("single.org", requested_max=1, retry_after_header="0.05", default_cooldown=0.05)
+        _, single_eff = reg.record_rate_limit("single.org", requested_max=1, retry_after_header="0.02", default_cooldown=0.02)
         self.assertEqual(single_eff, 1)
 
-        time.sleep(0.08)
+        time.sleep(0.05)
         # Insufficient bytes -> no step-up yet
-        self.assertEqual(reg.record_clean_progress("archive.org", 1024, 8, recovery_window_sec=0.05, recovery_bytes=100_000), 2)
+        self.assertEqual(reg.record_clean_progress("archive.org", 1024, 8, recovery_window_sec=0.03, recovery_bytes=100_000), 2)
         # Sustained clean window + bytes -> +1 step-up
-        self.assertEqual(reg.record_clean_progress("archive.org", 100_000, 8, recovery_window_sec=0.05, recovery_bytes=100_000), 3)
+        self.assertEqual(reg.record_clean_progress("archive.org", 100_000, 8, recovery_window_sec=0.03, recovery_bytes=100_000), 3)
+
+    def test_concurrent_429_wave_coalesces_single_step_down_and_multiplicative_decrease(self):
+        reg = HostThrottleRegistry()
+        barrier = threading.Barrier(8)
+        results = []
+        r_lock = threading.Lock()
+
+        def _hit():
+            barrier.wait(timeout=2.0)
+            _, lim = reg.record_rate_limit("archive.org", requested_max=32, retry_after_header="0.08", default_cooldown=0.08)
+            with r_lock:
+                results.append(lim)
+
+        threads = [threading.Thread(target=_hit) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=3.0)
+
+        # Concurrent 429 wave inside one active cooldown window must step down only once: 32 -> 16
+        self.assertEqual(results, [16] * 8)
+        self.assertEqual(reg.effective_limit("archive.org", 32), 16)
+
+        # After cooldown expires, subsequent rate limits step down 16 -> 8 -> 4 -> 2
+        for expected in (8, 4, 2):
+            time.sleep(0.1)
+            _, lim = reg.record_rate_limit("archive.org", requested_max=32, retry_after_header="0.03", default_cooldown=0.03)
+            self.assertEqual(lim, expected)
+
+    def test_resume_honors_effective_max_connections(self):
+        reg = HostThrottleRegistry()
+        reg.record_rate_limit("archive.org", requested_max=6, retry_after_header="0.01", default_cooldown=0.01)
+        self.assertEqual(reg.effective_limit("archive.org", 6), 3)
+
+        with tempfile.TemporaryDirectory() as td:
+            eng = TurboDownloadEngine(
+                url="https://archive.org/download/res.bin",
+                destination_path=os.path.join(td, "res.bin"),
+                max_connections=6,
+                throttle_registry=reg,
+            )
+            eng.is_running = True
+            eng.is_paused = True
+            eng._pause_event.set()
+            eng.chunks = [
+                DownloadChunk(i, i * 100, (i + 1) * 100 - 1, status="pending", part_filepath=os.path.join(td, f"p{i}"))
+                for i in range(6)
+            ]
+            spawned = []
+            with patch.object(eng, "_spawn_worker", side_effect=lambda c: spawned.append(c.chunk_id)):
+                eng.resume()
+
+            self.assertEqual(len(spawned), 3)
+            self.assertEqual(sum(1 for c in eng.chunks if c.status == "active"), 3)
+            self.assertEqual(sum(1 for c in eng.chunks if c.status == "pending"), 3)
 
     def test_429_503_cooldown_shared_across_engines_and_recovers(self):
         payload = os.urandom(512 * 1024)
@@ -296,6 +358,7 @@ class TestBatch10NetworkOutageAndPermanentErrors(unittest.TestCase):
                 done = threading.Event()
                 errs = []
                 logs = []
+                progress_events = []
 
                 eng = TurboDownloadEngine(
                     url=f"http://127.0.0.1:{srv.server_address[1]}/outage_resume.bin",
@@ -305,6 +368,7 @@ class TestBatch10NetworkOutageAndPermanentErrors(unittest.TestCase):
                     throttle_registry=HostThrottleRegistry(),
                     network_probe=fake_probe,
                     network_poll_interval=0.05,
+                    on_progress=lambda dl, tot, spd, eta, act: progress_events.append((dl, tot, spd, eta, act)),
                     on_log=lambda m: logs.append(m),
                     on_complete=lambda *a: done.set(),
                     on_error=lambda e: (errs.append(e), done.set()),
@@ -324,6 +388,10 @@ class TestBatch10NetworkOutageAndPermanentErrors(unittest.TestCase):
                 self.assertGreaterEqual(net["probe_calls"], 6)
                 self.assertTrue(net["saw_waiting"] or any("Waiting for network" in l for l in logs))
                 self.assertTrue(any("Network restored" in l for l in logs))
+                self.assertTrue(
+                    any(spd == 0.0 and eta == "Waiting for network..." and act == 0 for _, _, spd, eta, act in progress_events),
+                    f"Expected Waiting for network progress event, got: {progress_events}",
+                )
                 self.assertFalse(eng.is_waiting_for_network)
                 with open(dest, "rb") as f:
                     self.assertEqual(hashlib.sha256(f.read()).hexdigest(), expected_sha)
@@ -468,6 +536,168 @@ class TestBatch10NetworkOutageAndPermanentErrors(unittest.TestCase):
 
             self.assertEqual(chunk.status, "failed")
             self.assertFalse(eng.is_waiting_for_network)
+
+    def test_premature_eof_error_is_transient_and_triggers_outage(self):
+        err = PrematureEOFError("Premature EOF from server: received 0 of 100 bytes")
+        self.assertIsInstance(err, ConnectionResetError)
+        self.assertTrue(is_transient_network_error(err))
+
+    def test_prober_and_worker_sync_redirect_host_cooldown(self):
+        payload = b"REDIRECT_OK_DATA" * 1024
+        b_hits = {"head": 0, "get": 0}
+
+        class RedirectorA(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{srv_b.server_address[1]}/target.bin")
+                self.end_headers()
+
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{srv_b.server_address[1]}/target.bin")
+                self.end_headers()
+
+        class TargetB(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                b_hits["head"] += 1
+                if b_hits["head"] == 1:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "0.06")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+
+            def do_GET(self):
+                b_hits["get"] += 1
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    s, e = [int(x) for x in rng[6:].split("-")]
+                    part = payload[s:e + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {s}-{e}/{len(payload)}")
+                    self.send_header("Content-Length", str(len(part)))
+                    self.end_headers()
+                    self.wfile.write(part)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+        srv_b = _QuietThreadingHTTPServer(("127.0.0.1", 0), TargetB)
+        srv_a = _QuietThreadingHTTPServer(("127.0.0.1", 0), RedirectorA)
+        threading.Thread(target=srv_b.serve_forever, daemon=True).start()
+        threading.Thread(target=srv_a.serve_forever, daemon=True).start()
+        reg = HostThrottleRegistry()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                dest = os.path.join(td, "redir.bin")
+                eng = TurboDownloadEngine(
+                    url=f"http://127.0.0.1:{srv_a.server_address[1]}/start.bin",
+                    destination_path=dest,
+                    max_connections=4,
+                    throttle_registry=reg,
+                    rate_limit_cooldown_sec=0.06,
+                )
+                eng.probe()
+                self.assertEqual(eng._host, "localhost")
+                self.assertEqual(eng.total_size, len(payload))
+                self.assertEqual(reg.effective_limit("127.0.0.1", 4), 4)
+                self.assertEqual(reg.effective_limit("localhost", 4), 2)
+
+                # Reset host to A and test chunk_worker following 302 redirect from A -> B
+                eng2 = TurboDownloadEngine(
+                    url=f"http://127.0.0.1:{srv_a.server_address[1]}/start.bin",
+                    destination_path=os.path.join(td, "redir_worker.bin"),
+                    max_connections=4,
+                    throttle_registry=HostThrottleRegistry(),
+                )
+                eng2.total_size = len(payload)
+                eng2.supports_ranges = True
+                eng2.is_running = True
+                chunk = DownloadChunk(0, 0, len(payload) - 1, part_filepath=os.path.join(td, "wp0"))
+                eng2._chunk_worker(chunk)
+                self.assertEqual(chunk.status, "completed")
+                self.assertEqual(eng2._host, "localhost")
+        finally:
+            srv_a.shutdown()
+            srv_a.server_close()
+            srv_b.shutdown()
+            srv_b.server_close()
+
+    def test_probe_survives_network_outage_and_fails_bounded_when_online(self):
+        payload = b"PROBE_OUTAGE_OK" * 512
+        state = {"online": False, "polls": 0}
+
+        class ProbeSrv(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                if not state["online"]:
+                    self.connection.close()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+
+            def do_GET(self):
+                self.connection.close()
+
+        srv = _QuietThreadingHTTPServer(("127.0.0.1", 0), ProbeSrv)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def probe_fn():
+            state["polls"] += 1
+            if state["polls"] >= 3:
+                state["online"] = True
+                return True
+            return False
+
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                progress_events = []
+                eng = TurboDownloadEngine(
+                    url=f"http://127.0.0.1:{srv.server_address[1]}/probe_outage.bin",
+                    destination_path=os.path.join(td, "probe_outage.bin"),
+                    throttle_registry=HostThrottleRegistry(),
+                    network_probe=probe_fn,
+                    network_poll_interval=0.04,
+                    on_progress=lambda dl, tot, spd, eta, act: progress_events.append((dl, tot, spd, eta, act)),
+                )
+                eng.probe()
+                self.assertEqual(eng.total_size, len(payload))
+                self.assertTrue(eng.supports_ranges)
+                self.assertGreaterEqual(state["polls"], 3)
+                self.assertTrue(any(eta == "Waiting for network..." and spd == 0.0 for _, _, spd, eta, _ in progress_events))
+
+                # When internet IS online (probe returns True) and target server is dead -> fail cleanly
+                state["online"] = False
+                dead_eng = TurboDownloadEngine(
+                    url=f"http://127.0.0.1:{srv.server_address[1]}/dead.bin",
+                    destination_path=os.path.join(td, "dead.bin"),
+                    throttle_registry=HostThrottleRegistry(),
+                    network_probe=lambda: True,
+                    network_poll_interval=0.04,
+                )
+                with self.assertRaises(RuntimeError) as ctx:
+                    dead_eng.probe()
+                self.assertIn("Connection failed", str(ctx.exception))
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 class TestBatch10HtmlProtectionGuard(unittest.TestCase):

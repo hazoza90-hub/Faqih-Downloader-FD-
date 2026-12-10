@@ -8,7 +8,11 @@ import shutil
 
 from ..chunk import DownloadChunk
 from .host_throttle import GLOBAL_HOST_THROTTLE, extract_host
-from .network_monitor import default_network_probe, wait_for_network_recovery
+from .network_monitor import (
+    default_network_probe,
+    emit_waiting_for_network_progress,
+    wait_for_network_recovery,
+)
 
 
 class EngineSupervisorMixin:
@@ -17,6 +21,7 @@ class EngineSupervisorMixin:
     def _supervisor_loop(self):
         """Master supervisor: manages initial connection, dynamic splitting, and assembly."""
         self._supervisor_active = True
+        self._supervisor_tid = threading.get_ident()
         try:
             is_resuming = bool(
                 getattr(self, "_resume_mode", False)
@@ -84,9 +89,9 @@ class EngineSupervisorMixin:
 
             # Scheduling & Dynamic Splitting Loop
             reg = getattr(self, "_throttle_registry", None) or GLOBAL_HOST_THROTTLE
-            host = getattr(self, "_host", "") or extract_host(self.url)
             outage_evt = getattr(self, "_network_outage_event", None)
             while self.is_running and not self._cancel_event.is_set():
+                cur_host = getattr(self, "_host", "") or extract_host(self.url)
                 eff_max = getattr(self, "effective_max_connections", self.max_connections)
                 ramp_up = (self.supports_ranges and len(self.chunks) < eff_max)
                 time.sleep(0.02 if ramp_up else 0.08)
@@ -98,7 +103,7 @@ class EngineSupervisorMixin:
                 if outage_evt is not None and outage_evt.is_set():
                     self.is_waiting_for_network = True
                     self.network_status_message = "Waiting for network..."
-                    self.current_speed = 0.0
+                    emit_waiting_for_network_progress(self)
                     self.log("Waiting for network...")
                     self.save_state()
                     probe_fn = getattr(self, "_network_probe", default_network_probe)
@@ -119,7 +124,7 @@ class EngineSupervisorMixin:
                     self.log("Network restored — resuming from .sd_parts...")
                     continue
 
-                in_cooldown = bool(host and reg.remaining_cooldown(host) > 0.0)
+                in_cooldown = bool(cur_host and reg.remaining_cooldown(cur_host) > 0.0)
                 if not in_cooldown and not getattr(self, "is_waiting_for_network", False):
                     # Schedule pending chunks if worker slots available
                     with self._lock:
@@ -189,6 +194,7 @@ class EngineSupervisorMixin:
                 self.on_error(str(e))
         finally:
             self._supervisor_active = False
+            self._supervisor_tid = None
             self.is_waiting_for_network = False
             self.network_status_message = ""
             self.is_running = False

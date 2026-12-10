@@ -32,9 +32,11 @@ from .response_guard import (
     normalize_http_error,
 )
 from .network_monitor import (
+    PrematureEOFError,
     is_transient_network_error,
     default_network_probe,
     wait_for_network_recovery,
+    emit_waiting_for_network_progress,
     coordinate_outage_wait,
 )
 from .keepalive_wrapper import _KeepAliveResponseWrapper
@@ -72,9 +74,11 @@ __all__ = [
     "extract_header",
     "classify_http_status",
     "normalize_http_error",
+    "PrematureEOFError",
     "is_transient_network_error",
     "default_network_probe",
     "wait_for_network_recovery",
+    "emit_waiting_for_network_progress",
     "coordinate_outage_wait",
     "_KeepAliveResponseWrapper",
     "EngineConnPoolMixin",
