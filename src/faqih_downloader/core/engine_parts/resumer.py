@@ -7,6 +7,7 @@ import threading
 from typing import Optional, Dict, Tuple
 
 from .conn_pool import EngineConnPoolMixin
+from .host_throttle import extract_host
 from ..resolver import validate_refresh_url
 
 
@@ -20,6 +21,7 @@ class EngineResumerMixin(EngineConnPoolMixin):
         """
         with self._lock:
             self.url = str(new_url).strip()
+            self._host = extract_host(self.url)
             if headers:
                 self.headers.update(headers)
 
@@ -81,7 +83,8 @@ class EngineResumerMixin(EngineConnPoolMixin):
                         c.status = "pending"
                         c.error_msg = ""
             pending_chunks = [c for c in self.chunks if c.status == "pending"]
-            for c in pending_chunks[:self.max_connections]:
+            eff_max = getattr(self, "effective_max_connections", self.max_connections)
+            for c in pending_chunks[:eff_max]:
                 self._spawn_worker(c)
         self._resume_mode = False
         self.save_state()
@@ -149,7 +152,8 @@ class EngineResumerMixin(EngineConnPoolMixin):
                     with self._lock:
                         active_count = sum(1 for c in self.chunks if c.status == "active")
                         pending = [c for c in self.chunks if c.status == "pending"]
-                        to_spawn = pending[:max(0, self.max_connections - active_count)]
+                        eff_max = getattr(self, "effective_max_connections", self.max_connections)
+                        to_spawn = pending[:max(0, eff_max - active_count)]
                     for c in to_spawn:
                         self._spawn_worker(c)
             else:

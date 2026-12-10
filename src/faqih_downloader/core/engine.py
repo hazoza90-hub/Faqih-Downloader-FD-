@@ -18,6 +18,10 @@ from .engine_parts import (
     EngineLifecycleMixin,
     EngineProberMixin,
     EngineSupervisorMixin,
+    HostThrottleRegistry,
+    GLOBAL_HOST_THROTTLE,
+    extract_host,
+    default_network_probe,
 )
 
 
@@ -47,7 +51,11 @@ class TurboDownloadEngine(
         on_log: Optional[Callable] = None,
         on_complete: Optional[Callable] = None,
         on_error: Optional[Callable] = None,
-        pre_probed_info: Optional[Dict[str, Any]] = None
+        pre_probed_info: Optional[Dict[str, Any]] = None,
+        throttle_registry: Optional[HostThrottleRegistry] = None,
+        network_probe: Optional[Callable[[], bool]] = None,
+        network_poll_interval: float = 12.0,
+        rate_limit_cooldown_sec: float = 25.0,
     ):
         self.url = url
         self.destination_path = destination_path
@@ -57,6 +65,11 @@ class TurboDownloadEngine(
         self.ssl_context = ssl_context if ssl_context is not None else get_permissive_ssl_context()
         self.opener = opener if opener is not None else urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ssl_context))
         self.headers: Dict[str, str] = dict(headers) if headers else {}
+        self._throttle_registry: HostThrottleRegistry = throttle_registry if throttle_registry is not None else GLOBAL_HOST_THROTTLE
+        self._network_probe: Callable[[], bool] = network_probe if network_probe is not None else default_network_probe
+        self._network_poll_interval: float = max(0.02, float(network_poll_interval))
+        self._rate_limit_cooldown_sec: float = max(0.05, float(rate_limit_cooldown_sec))
+        self._host: str = extract_host(self.url)
 
         # YouTube googlevideo CDN detection
         self.is_googlevideo = self.is_googlevideo_url(self.url)
@@ -94,6 +107,7 @@ class TurboDownloadEngine(
             if is_fresh and p_size > 0:
                 if p_url:
                     self.url = p_url
+                    self._host = extract_host(self.url)
                     if self.is_googlevideo_url(self.url):
                         self.is_googlevideo = True
                 self.total_size = int(p_size)
@@ -122,6 +136,10 @@ class TurboDownloadEngine(
         self.has_expired_link = False
         self.last_http_status = 0
         self._resume_mode = False
+        self.is_waiting_for_network: bool = False
+        self.network_status_message: str = ""
+        self._network_outage_event = threading.Event()
+        self._supervisor_active: bool = False
 
         # Speed calculation metrics
         self.start_time = 0.0
@@ -132,6 +150,15 @@ class TurboDownloadEngine(
         self._accumulated_active_sec = 0.0
         self._last_active_start_mono: Optional[float] = None
         self._session_start_bytes: int = 0
+
+    @property
+    def effective_max_connections(self) -> int:
+        """Current dynamic connection cap for this host after AIMD throttling."""
+        reg = getattr(self, "_throttle_registry", None)
+        host = getattr(self, "_host", "") or extract_host(getattr(self, "url", ""))
+        if reg is None or not host:
+            return self.max_connections
+        return reg.effective_limit(host, self.max_connections)
 
 
 __all__ = ["TurboDownloadEngine", "EngineWorkersMixin"]

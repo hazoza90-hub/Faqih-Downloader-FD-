@@ -7,6 +7,8 @@ import threading
 import shutil
 
 from ..chunk import DownloadChunk
+from .host_throttle import GLOBAL_HOST_THROTTLE, extract_host
+from .network_monitor import default_network_probe, wait_for_network_recovery
 
 
 class EngineSupervisorMixin:
@@ -14,6 +16,7 @@ class EngineSupervisorMixin:
 
     def _supervisor_loop(self):
         """Master supervisor: manages initial connection, dynamic splitting, and assembly."""
+        self._supervisor_active = True
         try:
             is_resuming = bool(
                 getattr(self, "_resume_mode", False)
@@ -58,10 +61,11 @@ class EngineSupervisorMixin:
                 os.makedirs(self.temp_dir, exist_ok=True)
 
                 # Pre-split contiguous chunks immediately at start if multi-connection ranges supported
+                eff_max = getattr(self, "effective_max_connections", self.max_connections)
                 with self._lock:
                     self.chunks.clear()
-                    if self.supports_ranges and self.allow_dynamic_split and self.total_size >= self.min_split_threshold and self.max_connections > 1:
-                        init_parts = min(self.max_connections, max(1, self.total_size // self.min_split_threshold))
+                    if self.supports_ranges and self.allow_dynamic_split and self.total_size >= self.min_split_threshold and eff_max > 1:
+                        init_parts = min(eff_max, max(1, self.total_size // self.min_split_threshold))
                         part_sz = self.total_size // init_parts
                         for i in range(init_parts):
                             s_b = i * part_sz
@@ -79,25 +83,55 @@ class EngineSupervisorMixin:
                 self._prepare_resume_chunks()
 
             # Scheduling & Dynamic Splitting Loop
+            reg = getattr(self, "_throttle_registry", None) or GLOBAL_HOST_THROTTLE
+            host = getattr(self, "_host", "") or extract_host(self.url)
+            outage_evt = getattr(self, "_network_outage_event", None)
             while self.is_running and not self._cancel_event.is_set():
-                ramp_up = (self.supports_ranges and len(self.chunks) < self.max_connections)
+                eff_max = getattr(self, "effective_max_connections", self.max_connections)
+                ramp_up = (self.supports_ranges and len(self.chunks) < eff_max)
                 time.sleep(0.02 if ramp_up else 0.08)
 
                 if self.is_paused:
                     self.current_speed = 0.0
                     continue
 
-                # Schedule pending chunks if worker slots available
-                with self._lock:
-                    active_count = sum(1 for c in self.chunks if c.status == "active")
-                    if active_count < self.max_connections:
-                        pending = [c for c in self.chunks if c.status == "pending"]
-                        for c in pending[:self.max_connections - active_count]:
-                            self._spawn_worker(c)
+                if outage_evt is not None and outage_evt.is_set():
+                    self.is_waiting_for_network = True
+                    self.network_status_message = "Waiting for network..."
+                    self.current_speed = 0.0
+                    self.log("Waiting for network...")
+                    self.save_state()
+                    probe_fn = getattr(self, "_network_probe", default_network_probe)
+                    poll_iv = float(getattr(self, "_network_poll_interval", 12.0))
+                    recovered = wait_for_network_recovery(
+                        probe_fn=probe_fn,
+                        is_stopped=self._is_stopped,
+                        is_paused=lambda: self.is_paused or self._pause_event.is_set(),
+                        poll_interval_sec=poll_iv,
+                    )
+                    self.is_waiting_for_network = False
+                    self.network_status_message = ""
+                    if not recovered:
+                        if self._cancel_event.is_set():
+                            return
+                        break
+                    outage_evt.clear()
+                    self.log("Network restored — resuming from .sd_parts...")
+                    continue
 
-                # Check if we should dynamically split active chunks
-                if self.supports_ranges and self.total_size > 0:
-                    self._dynamic_split_check()
+                in_cooldown = bool(host and reg.remaining_cooldown(host) > 0.0)
+                if not in_cooldown and not getattr(self, "is_waiting_for_network", False):
+                    # Schedule pending chunks if worker slots available
+                    with self._lock:
+                        active_count = sum(1 for c in self.chunks if c.status == "active")
+                        if active_count < eff_max:
+                            pending = [c for c in self.chunks if c.status == "pending"]
+                            for c in pending[:eff_max - active_count]:
+                                self._spawn_worker(c)
+
+                    # Check if we should dynamically split active chunks
+                    if self.supports_ranges and self.total_size > 0:
+                        self._dynamic_split_check()
 
                 # Update progress & calculate real-time speed
                 self._update_progress_metrics()
@@ -154,6 +188,9 @@ class EngineSupervisorMixin:
             if self.on_error:
                 self.on_error(str(e))
         finally:
+            self._supervisor_active = False
+            self.is_waiting_for_network = False
+            self.network_status_message = ""
             self.is_running = False
             if self._cancel_event.is_set():
                 self.cleanup_temp_files()

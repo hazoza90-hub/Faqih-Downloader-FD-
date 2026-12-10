@@ -3,6 +3,7 @@ EngineDynamicSplitMixin: Adaptive Dynamic Midpoint Splitting Mechanism.
 """
 import os
 from ..chunk import DownloadChunk
+from .host_throttle import GLOBAL_HOST_THROTTLE, extract_host
 
 
 class EngineDynamicSplitMixin:
@@ -13,7 +14,14 @@ class EngineDynamicSplitMixin:
         with self._lock:
             if not self.allow_dynamic_split or not getattr(self, "supports_ranges", False):
                 return
+            if getattr(self, "is_waiting_for_network", False):
+                return
+            reg = getattr(self, "_throttle_registry", None) or GLOBAL_HOST_THROTTLE
+            host = getattr(self, "_host", "") or extract_host(getattr(self, "url", ""))
+            if host and reg.remaining_cooldown(host) > 0.0:
+                return
 
+        eff_max = getattr(self, "effective_max_connections", self.max_connections)
         split_any = False
         while True:
             if self._is_stopped():
@@ -21,7 +29,7 @@ class EngineDynamicSplitMixin:
             new_chunk = candidate = None
             split_start = old_end = new_id = 0
             with self._lock:
-                if sum(1 for c in self.chunks if c.status in ("active", "pending")) >= self.max_connections:
+                if sum(1 for c in self.chunks if c.status in ("active", "pending")) >= eff_max:
                     break
                 candidates = [c for c in self.chunks if c.status in ("active", "pending") and c.remaining_bytes >= self.min_split_threshold * 2] or \
                              [c for c in self.chunks if c.status in ("active", "pending") and c.remaining_bytes >= self.min_split_threshold]
