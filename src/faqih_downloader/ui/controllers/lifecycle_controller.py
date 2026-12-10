@@ -31,6 +31,16 @@ class WindowLifecycleMixin(DialogControllerMixin):
                 self._yt_cancel_event.set()
             except Exception:
                 pass
+        if getattr(self, "batch_queue_runner", None) is not None:
+            try:
+                self.batch_queue_runner.shutdown_preserve_state()
+            except Exception:
+                pass
+        if getattr(self, "batch_queue_store", None) is not None:
+            try:
+                self.batch_queue_store.close()
+            except Exception:
+                pass
         if hasattr(self, "engine") and self.engine:
             try:
                 for cb_attr in ("on_progress", "on_chunk_update", "on_log", "on_complete", "on_error"):

@@ -294,6 +294,22 @@ class ControlsPanelMixin:
         )
         self.btn_quality_main.pack(side=tk.LEFT)
 
+        self.btn_import_batch = tk.Button(
+            row_transfers,
+            text=tr("btn_import_batch", "📋 Import Batch"),
+            font=("Segoe UI", 9, "bold"),
+            bg=self.c_panel_light,
+            fg=self.c_accent,
+            relief="flat",
+            activebackground=self.c_accent_dark,
+            activeforeground="white",
+            cursor="hand2",
+            padx=12,
+            pady=4,
+            command=self.import_batch_manifest_dialog if hasattr(self, "import_batch_manifest_dialog") else lambda: None
+        )
+        self.btn_import_batch.pack(side=tk.LEFT, padx=(8, 0))
+
         # Quick Toggles & Integration Row (Row 2) - Kept in-memory for tests/controllers, unmapped from UI
         self.row_toggles = tk.Frame(card, bg=self.c_panel)
 

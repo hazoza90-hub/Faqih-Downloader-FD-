@@ -36,6 +36,7 @@ from ..system_tray import SystemTrayManager as _ui_SystemTrayManager
 
 from ..components.top_bar import TopHeaderBarMixin
 from ..panels.kanban_panel import KanbanPanelMixin
+from ..panels.batch_queue_panel import BatchQueuePanelMixin
 from ..panels.hidden_compat_panel import HiddenCompatPanelMixin
 from ..modals.browser_settings_modal import BrowserSettingsModalMixin
 from ..panels.history_panel import HistoryPanelMixin
@@ -59,6 +60,7 @@ def _get_mw_attr(name: str, fallback: Any) -> Any:
 class ModernFramelessGUI(
     TopHeaderBarMixin,
     KanbanPanelMixin,
+    BatchQueuePanelMixin,
     HiddenCompatPanelMixin,
     BrowserSettingsModalMixin,
     HistoryPanelMixin,
@@ -260,8 +262,18 @@ class ModernFramelessGUI(
         if hasattr(self, "_build_media_options_bar"):
             self._build_media_options_bar(self.media_bar_host)
 
-        # 2. 3-Column Kanban Pipeline Workspace
+        # 2. 3-Column Kanban Pipeline Workspace (+ collapsible Virtualized Batch Queue panel)
+        if hasattr(self, "_build_batch_queue_panel"):
+            self._build_batch_queue_panel(self.container)
         self._build_kanban_pipeline(self.container)
+        try:
+            from ...config import get_config_dir
+            if os.path.isfile(os.path.join(get_config_dir(), "batch_queue.db")) and hasattr(self, "_ensure_batch_queue_services"):
+                self._ensure_batch_queue_services()
+                if hasattr(self, "refresh_batch_queue_panel"):
+                    self.refresh_batch_queue_panel()
+        except Exception:
+            pass
 
         # 3. Compatibility Infrastructure (maintains 100% of internal test/controller widgets)
         self._build_compat_infrastructure(self.container)

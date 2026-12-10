@@ -544,19 +544,20 @@ class TestBatch10NetworkOutageAndPermanentErrors(unittest.TestCase):
 
     def test_prober_and_worker_sync_redirect_host_cooldown(self):
         payload = b"REDIRECT_OK_DATA" * 1024
-        b_hits = {"head": 0, "get": 0}
+        b_hits = {"total": 0, "head": 0, "get": 0}
+        b_lock = threading.Lock()
 
         class RedirectorA(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
 
             def do_HEAD(self):
-                self.send_response(302)
+                self.send_response(307)
                 self.send_header("Location", f"http://localhost:{srv_b.server_address[1]}/target.bin")
                 self.end_headers()
 
             def do_GET(self):
-                self.send_response(302)
+                self.send_response(307)
                 self.send_header("Location", f"http://localhost:{srv_b.server_address[1]}/target.bin")
                 self.end_headers()
 
@@ -565,8 +566,11 @@ class TestBatch10NetworkOutageAndPermanentErrors(unittest.TestCase):
                 pass
 
             def do_HEAD(self):
-                b_hits["head"] += 1
-                if b_hits["head"] == 1:
+                with b_lock:
+                    b_hits["total"] += 1
+                    b_hits["head"] += 1
+                    is_first = (b_hits["total"] == 1)
+                if is_first:
                     self.send_response(429)
                     self.send_header("Retry-After", "0.06")
                     self.end_headers()
@@ -578,7 +582,15 @@ class TestBatch10NetworkOutageAndPermanentErrors(unittest.TestCase):
                 self.end_headers()
 
             def do_GET(self):
-                b_hits["get"] += 1
+                with b_lock:
+                    b_hits["total"] += 1
+                    b_hits["get"] += 1
+                    is_first = (b_hits["total"] == 1)
+                if is_first:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "0.06")
+                    self.end_headers()
+                    return
                 rng = self.headers.get("Range")
                 if rng and rng.startswith("bytes="):
                     s, e = [int(x) for x in rng[6:].split("-")]

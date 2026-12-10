@@ -13,6 +13,16 @@ from .engine_resumer import EngineResumerMixin
 from .engine_workers import EngineWorkersMixin
 from .stream_coordinator import StreamDownloadCoordinator
 from .history import DownloadHistoryManager
+from .batch_manifest import (
+    BatchManifestItem,
+    parse_manifest_file,
+    parse_manifest_content,
+    sanitize_filename_component,
+    sanitize_relative_folder,
+    deduplicate_destination_path,
+)
+from .batch_queue_store import BatchQueueStore
+from .batch_runner import BatchQueueRunner
 
 __all__ = [
     "TokenBucketRateLimiter",
@@ -29,4 +39,12 @@ __all__ = [
     "EngineWorkersMixin",
     "StreamDownloadCoordinator",
     "DownloadHistoryManager",
+    "BatchManifestItem",
+    "parse_manifest_file",
+    "parse_manifest_content",
+    "sanitize_filename_component",
+    "sanitize_relative_folder",
+    "deduplicate_destination_path",
+    "BatchQueueStore",
+    "BatchQueueRunner",
 ]

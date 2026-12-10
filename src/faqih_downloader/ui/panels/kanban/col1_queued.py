@@ -32,6 +32,23 @@ class KanbanQueuedColumnMixin:
         )
         self.lbl_col1_title.pack(side=tk.LEFT)
 
+        self.btn_import_manifest = tk.Button(
+            hdr,
+            text=tr("btn_import_manifest", "📋 Import"),
+            font=("Segoe UI", 8, "bold"),
+            bg="#151a24",
+            fg="#38bdf8",
+            activebackground="#1e293b",
+            activeforeground="#19f3ee",
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self.import_batch_manifest_dialog if hasattr(self, "import_batch_manifest_dialog") else lambda: None,
+        )
+        self.btn_import_manifest.pack(side=tk.RIGHT)
+
         # Cards Container
         self.cards_col1_container = tk.Frame(col_frame, bg="#0b0e14")
         self.cards_col1_container.pack(fill=tk.BOTH, expand=True)

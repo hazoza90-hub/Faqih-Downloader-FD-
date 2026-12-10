@@ -365,6 +365,11 @@ class TopHeaderBarMixin:
             menu.add_command(label=f"📁 {cat_loc}", command=lambda c=cat: self._set_category(c))
         menu.add_separator()
         menu.add_command(label=f"⋯ {tr('browse_custom_folder', 'Browse Custom Folder...')}", command=self._browse_destination)
+        if hasattr(self, "import_batch_manifest_dialog"):
+            menu.add_command(
+                label=f"📋 {tr('import_batch_manifest', 'Import Batch Manifest (JSON / CSV / TXT)...')}",
+                command=self.import_batch_manifest_dialog,
+            )
         try:
             x = self.btn_save_to.winfo_rootx()
             y = self.btn_save_to.winfo_rooty() + self.btn_save_to.winfo_height()
