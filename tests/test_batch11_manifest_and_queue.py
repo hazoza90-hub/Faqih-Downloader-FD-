@@ -24,7 +24,11 @@ from faqih_downloader.core.batch_queue_store import BatchQueueStore
 from faqih_downloader.core.batch_runner import BatchQueueRunner
 from faqih_downloader.core.engine_parts import GLOBAL_HOST_THROTTLE, HostThrottleRegistry
 from faqih_downloader.ui.controllers.batch_download_controller import BatchDownloadControllerMixin
-from faqih_downloader.ui.panels.batch_queue_panel import BATCH_PAGE_SIZE, VirtualizedBatchQueueView
+from faqih_downloader.ui.panels.batch_queue_panel import (
+    BATCH_PAGE_SIZE,
+    BatchQueuePanelMixin,
+    VirtualizedBatchQueueView,
+)
 
 
 class _QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -389,6 +393,216 @@ class TestBatch11VirtualizationAndE2E(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_shutdown_preserve_state_keeps_sd_parts_and_requeues_active(self):
+        payload = os.urandom(256 * 1024)
+        first_chunk_sent = threading.Event()
+
+        class SlowStreamHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+
+            def do_GET(self):
+                self.send_response(206)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Range", f"bytes 0-{len(payload) - 1}/{len(payload)}")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                pos = 0
+                while pos < len(payload):
+                    step = min(4096, len(payload) - pos)
+                    try:
+                        self.wfile.write(payload[pos:pos + step])
+                        self.wfile.flush()
+                    except Exception:
+                        break
+                    if pos >= 8192:
+                        first_chunk_sent.set()
+                    pos += step
+                    time.sleep(0.025)
+
+        srv = _QuietThreadingHTTPServer(("127.0.0.1", 0), SlowStreamHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                dest = os.path.join(td, "Sub", "slow.bin")
+                store = BatchQueueStore(db_path=os.path.join(td, "shutdown.db"))
+                runner = BatchQueueRunner(store=store, max_concurrent=1, throttle_registry=HostThrottleRegistry())
+                try:
+                    store.enqueue_many([
+                        BatchManifestItem(
+                            url=f"http://127.0.0.1:{srv.server_address[1]}/slow.bin",
+                            destination_path=dest,
+                            filename="slow.bin",
+                            relative_folder="Sub",
+                        )
+                    ], max_conn=1)
+                    runner.start()
+                    self.assertTrue(first_chunk_sent.wait(timeout=8.0), "Server did not stream initial bytes in time")
+                    time.sleep(0.1)
+                    runner.shutdown_preserve_state()
+
+                    parts_dir = dest + ".sd_parts"
+                    self.assertTrue(os.path.isdir(parts_dir), ".sd_parts must be preserved on graceful shutdown")
+                    self.assertTrue(os.path.isfile(os.path.join(parts_dir, "state.json")))
+                    stats = store.get_stats()
+                    self.assertEqual(stats["pending"], 1)
+                    self.assertEqual(stats["active"], 0)
+                finally:
+                    store.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_candidate_batch_over_threshold_deduplicates_collisions(self):
+        class DummyCandCtrl(BatchDownloadControllerMixin):
+            def __init__(self, db_path, base_dir):
+                self._base_dir = base_dir
+                self.auto_categorize_folders = True
+                self.conn_var = MagicMock()
+                self.conn_var.get.return_value = "4"
+                self.entry_custom_speed = MagicMock()
+                self.entry_custom_speed.get.return_value = "0"
+                self._ensure_batch_queue_services(db_path=db_path)
+                self.batch_queue_runner.start = lambda: None
+
+            def _get_base_downloads_dir(self):
+                return self._base_dir
+
+        with tempfile.TemporaryDirectory() as td:
+            ctrl = DummyCandCtrl(os.path.join(td, "cand_dedup.db"), td)
+            try:
+                cands = [
+                    {"url": "https://example.com/1", "filename": "file.zip"},
+                    {"url": "https://example.com/2", "filename": "FILE.ZIP"},
+                    {"url": "https://example.com/3", "filename": "file.zip"},
+                    *[{"url": f"https://example.com/u{i}", "filename": f"unique_{i}.zip"} for i in range(19)],
+                ]
+                ctrl._queue_multiple_candidate_downloads(cands)
+                rows = ctrl.batch_queue_store.get_page(0, 50)
+                self.assertEqual(len(rows), 22)
+                dests_lower = [r["destination_path"].lower() for r in rows]
+                self.assertEqual(len(set(dests_lower)), 22)
+                names = [r["filename"] for r in rows[:3]]
+                self.assertEqual(names[0], "file.zip")
+                self.assertTrue("(2)" in names[1])
+                self.assertTrue("(3)" in names[2])
+            finally:
+                ctrl.batch_queue_store.close()
+
+    def test_pause_before_run_item_and_live_progress_updates(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = BatchQueueStore(db_path=os.path.join(td, "pause_live.db"))
+            started_evt = threading.Event()
+            state_snapshots = []
+
+            class FakeEngine:
+                def __init__(self, **kwargs):
+                    self.on_progress = kwargs.get("on_progress")
+                    self.on_complete = kwargs.get("on_complete")
+                    self.dest = kwargs["destination_path"]
+                    self.is_paused = False
+
+                def start(self):
+                    started_evt.set()
+                    if self.on_progress:
+                        self.on_progress(4096, 8192, 1024.0, "00:00:04", 1)
+                    time.sleep(0.55)
+                    if self.on_progress:
+                        self.on_progress(6144, 8192, 1024.0, "00:00:02", 1)
+                    with open(self.dest, "wb") as f:
+                        f.write(b"x" * 8192)
+                    if self.on_complete:
+                        self.on_complete(self.dest, 8192, 0.6)
+
+                def pause(self):
+                    self.is_paused = True
+
+                def resume(self):
+                    self.is_paused = False
+
+                def cancel(self):
+                    pass
+
+            store.enqueue_many([
+                BatchManifestItem(
+                    url="https://example.com/item.bin",
+                    destination_path=os.path.join(td, "item.bin"),
+                    filename="item.bin",
+                )
+            ])
+            runner = BatchQueueRunner(
+                store=store,
+                max_concurrent=1,
+                engine_factory=lambda **kw: FakeEngine(**kw),
+                on_state_change=lambda: state_snapshots.append(store.get_page(0, 5)[0]),
+            )
+            try:
+                claimed = store.claim_next_pending(limit=1)
+                runner.is_running = True
+                runner.is_paused = True
+                t = threading.Thread(target=runner._run_item, args=(claimed[0],), daemon=True)
+                t.start()
+
+                time.sleep(0.15)
+                self.assertFalse(started_evt.is_set(), "Engine must NOT start while runner is paused")
+
+                runner.resume()
+                self.assertTrue(started_evt.wait(timeout=3.0))
+                t.join(timeout=3.0)
+
+                self.assertTrue(
+                    any(s["status"] == "active" and s["bytes_downloaded"] >= 4096 for s in state_snapshots),
+                    f"Expected live active progress snapshot in DB, got: {state_snapshots}",
+                )
+                self.assertEqual(store.get_stats()["completed"], 1)
+            finally:
+                runner.stop()
+                store.close()
+
+    def test_batch_pause_button_labels_reflect_idle_running_and_paused(self):
+        class DummyPanel(BatchQueuePanelMixin):
+            def __init__(self, store, runner):
+                self.batch_queue_view = VirtualizedBatchQueueView(store, page_size=25)
+                self.batch_queue_runner = runner
+                self.batch_queue_host = None
+                self.btn_batch_pause = MagicMock()
+                self.btn_batch_pause.winfo_exists.return_value = True
+                self.lbl_batch_stats = MagicMock()
+                self.lbl_batch_stats.winfo_exists.return_value = True
+                self.lbl_batch_page = MagicMock()
+                self.lbl_batch_page.winfo_exists.return_value = True
+                self.tree_batch_queue = None
+
+        with tempfile.TemporaryDirectory() as td:
+            store = BatchQueueStore(db_path=os.path.join(td, "btn.db"))
+            try:
+                store.enqueue_many([
+                    BatchManifestItem(url="https://example.com/a.bin", destination_path=os.path.join(td, "a.bin"), filename="a.bin")
+                ])
+                runner = MagicMock(is_running=False, is_paused=False)
+                panel = DummyPanel(store, runner)
+
+                panel.refresh_batch_queue_panel()
+                panel.btn_batch_pause.configure.assert_called_with(text="▶ Start Batch")
+
+                runner.is_running = True
+                runner.is_paused = False
+                panel.refresh_batch_queue_panel()
+                panel.btn_batch_pause.configure.assert_called_with(text="⏸ Pause Batch")
+
+                runner.is_paused = True
+                panel.refresh_batch_queue_panel()
+                panel.btn_batch_pause.configure.assert_called_with(text="▶ Resume Batch")
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":

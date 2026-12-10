@@ -12,7 +12,7 @@ except Exception:
     filedialog = None  # type: ignore
 
 from faqih_downloader.config import get_base_downloads_dir
-from faqih_downloader.core.batch_manifest import parse_manifest_file
+from faqih_downloader.core.batch_manifest import deduplicate_destination_path, parse_manifest_file
 from faqih_downloader.core.batch_queue_store import BatchQueueStore
 from faqih_downloader.core.batch_runner import BatchQueueRunner
 from faqih_downloader.ui.panels.batch_queue_panel import BATCH_PAGE_SIZE, VirtualizedBatchQueueView
@@ -280,11 +280,14 @@ class BatchDownloadControllerMixin:
         max_conn, bytes_limit = self._resolve_batch_conn_and_speed()
 
         if len(items) > BATCH_VIRTUALIZE_THRESHOLD:
+            store = self._ensure_batch_queue_services()
+            reserved = store.get_reserved_paths()
             batch_entries = []
             for item in items:
                 dl_url = item["url"]
                 fn = item.get("filename") or derive_download_filename(dl_url)
                 dest = resolve_categorized_path(downloads_dir, fn, auto_categorize=auto_cat, create_dir=False)
+                dest = deduplicate_destination_path(dest, reserved)
                 batch_entries.append({
                     "url": dl_url,
                     "destination_path": dest,

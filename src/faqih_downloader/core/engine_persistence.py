@@ -203,6 +203,7 @@ class EnginePersistenceMixin:
         WITHOUT purging temporary chunk files (.sd_parts).
         Enables seamless download resumption upon next launch.
         """
+        self._preserve_parts_on_stop = True
         self.is_running = False
         self.is_paused = True
         if getattr(self, "_last_active_start_mono", None) is not None:

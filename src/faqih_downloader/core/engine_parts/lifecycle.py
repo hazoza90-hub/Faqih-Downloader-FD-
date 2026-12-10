@@ -37,6 +37,8 @@ class EngineLifecycleMixin:
 
     def start(self):
         """Launches the download supervisor thread."""
+        self._preserve_parts_on_stop = False
+        self._error_abort_event.clear()
         self.is_running, self.is_paused = True, False
         self._cancel_event.clear()
         self._pause_event.clear()
@@ -125,8 +127,32 @@ class EngineLifecycleMixin:
                     pass
         self.log("Download resumed.")
 
+    def stop_preserve_parts(self):
+        """Stops workers cleanly and saves state WITHOUT purging .sd_parts for later resume."""
+        with self._lock:
+            self._preserve_parts_on_stop = True
+            self.is_running = False
+            self.is_paused = True
+            if getattr(self, "_last_active_start_mono", None) is not None:
+                self._accumulated_active_sec += max(0.0, time.monotonic() - self._last_active_start_mono)
+                self._last_active_start_mono = None
+            self.current_speed = 0.0
+            self._pause_event.clear()
+            self._error_abort_event.set()
+            workers = list(self.active_workers)
+        self._abort_active_conns(force=True)
+        for w in workers:
+            try:
+                if w.is_alive():
+                    w.join(timeout=0.5)
+            except Exception:
+                pass
+        self.save_state()
+        self.log("Download state saved safely in .sd_parts. Resume ready.")
+
     def cancel(self):
         """Cancels download and stops all worker threads immediately."""
+        self._preserve_parts_on_stop = False
         self.is_running, self.is_paused, self._last_active_start_mono = False, False, None
         self._user_cancelled = True
         self._cancel_event.set()

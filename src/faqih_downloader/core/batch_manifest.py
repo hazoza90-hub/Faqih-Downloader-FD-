@@ -110,6 +110,11 @@ def clamp_destination_path(dest_path: str, base_dir: Optional[str] = None, max_p
     return abs_dest
 
 
+def _norm_dedup_key(path: str) -> str:
+    """Returns a canonical case-insensitive path key for cross-platform deduplication."""
+    return os.path.normcase(os.path.abspath(path)).lower()
+
+
 def deduplicate_destination_path(
     dest_path: str,
     reserved_lower: Set[str],
@@ -123,7 +128,7 @@ def deduplicate_destination_path(
     cand = clamp_destination_path(dest_path, max_path_len=max_path_len)
 
     def _taken(p: str) -> bool:
-        key = os.path.normcase(os.path.abspath(p))
+        key = _norm_dedup_key(p)
         if key in reserved_lower:
             return True
         if check_disk and os.path.exists(p):
@@ -131,7 +136,7 @@ def deduplicate_destination_path(
         return False
 
     if not _taken(cand):
-        reserved_lower.add(os.path.normcase(os.path.abspath(cand)))
+        reserved_lower.add(_norm_dedup_key(cand))
         return cand
 
     dirname, filename = os.path.split(cand)
@@ -150,7 +155,7 @@ def deduplicate_destination_path(
         trimmed_root = root_stem[:avail_stem].rstrip(". ") or "_"
         next_cand = os.path.join(dirname, f"{trimmed_root}{suffix}{ext}")
         if not _taken(next_cand):
-            reserved_lower.add(os.path.normcase(os.path.abspath(next_cand)))
+            reserved_lower.add(_norm_dedup_key(next_cand))
             return next_cand
         counter += 1
 
@@ -281,7 +286,7 @@ def parse_manifest_content(
     check_disk: bool = True,
 ) -> List[BatchManifestItem]:
     """Parses JSON/CSV/TXT manifest content into sanitized, deduplicated BatchManifestItem records."""
-    reserved: Set[str] = {os.path.normcase(os.path.abspath(p)) for p in (existing_reserved or ()) if p}
+    reserved: Set[str] = {_norm_dedup_key(p) for p in (existing_reserved or ()) if p}
     records = _iter_raw_records(content, fmt)
     items: List[BatchManifestItem] = []
     for rec in records:

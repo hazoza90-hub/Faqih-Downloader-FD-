@@ -9,6 +9,7 @@ import time
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from ..config import get_config_dir
+from .batch_manifest import _norm_dedup_key
 
 _VALID_STATUSES = ("pending", "active", "completed", "failed", "skipped", "cancelled")
 
@@ -300,7 +301,7 @@ class BatchQueueStore:
             cur = self._conn.execute(
                 "SELECT destination_path FROM batch_items WHERE status IN ('pending', 'active')"
             )
-            return {os.path.normcase(os.path.abspath(r["destination_path"])) for r in cur.fetchall()}
+            return {_norm_dedup_key(r["destination_path"]) for r in cur.fetchall()}
 
     def close(self) -> None:
         """Closes the underlying SQLite connection safely."""

@@ -229,8 +229,17 @@ class BatchQueuePanelMixin:
             )
         if hasattr(self, "btn_batch_pause") and self.btn_batch_pause.winfo_exists():
             runner = getattr(self, "batch_queue_runner", None)
+            is_running = bool(runner and getattr(runner, "is_running", False))
             paused = bool(runner and getattr(runner, "is_paused", False))
-            self.btn_batch_pause.configure(text="▶ Resume Batch" if paused else "⏸ Pause Batch")
+            if is_running and not paused:
+                btn_txt = "⏸ Pause Batch"
+            elif paused:
+                btn_txt = "▶ Resume Batch"
+            elif not is_running and remaining > 0:
+                btn_txt = "▶ Start Batch"
+            else:
+                btn_txt = "▶ Resume Batch"
+            self.btn_batch_pause.configure(text=btn_txt)
 
         tree = getattr(self, "tree_batch_queue", None)
         if tree is not None and tree.winfo_exists():

@@ -148,6 +148,9 @@ class EngineSupervisorMixin:
 
                 # Fail fast if a chunk failed permanently
                 if any_failed or self._error_abort_event.is_set():
+                    if getattr(self, "_preserve_parts_on_stop", False):
+                        self.save_state()
+                        return
                     failed_chunks = [c for c in self.chunks if c.status == "failed"]
                     err = failed_chunks[0].error_msg if failed_chunks else "Chunk transfer failure"
                     self._stop_workers_for_error()
@@ -198,5 +201,5 @@ class EngineSupervisorMixin:
             self.is_waiting_for_network = False
             self.network_status_message = ""
             self.is_running = False
-            if self._cancel_event.is_set():
+            if self._cancel_event.is_set() and not getattr(self, "_preserve_parts_on_stop", False):
                 self.cleanup_temp_files()

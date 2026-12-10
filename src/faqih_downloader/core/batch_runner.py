@@ -142,7 +142,9 @@ class BatchQueueRunner:
             threads = list(self._worker_threads.values())
         for eng in engines:
             try:
-                if hasattr(eng, "safe_shutdown"):
+                if hasattr(eng, "stop_preserve_parts"):
+                    eng.stop_preserve_parts()
+                elif hasattr(eng, "safe_shutdown"):
                     eng.safe_shutdown()
                 else:
                     eng.cancel()
@@ -247,6 +249,7 @@ class BatchQueueRunner:
                 last_db_sync["ts"] = now_m
                 try:
                     self.store.update_status(item_id, "active", bytes_downloaded=dl, total_bytes=tot or None)
+                    self._notify_state()
                 except Exception:
                     pass
             if self.on_item_progress:
@@ -267,6 +270,13 @@ class BatchQueueRunner:
             outcome["err"] = str(err_msg or "Download error")
             done_evt.set()
 
+        while self.is_paused and not self._stop_event.is_set():
+            time.sleep(0.05)
+        if self._stop_event.is_set():
+            self.store.update_status(item_id, "pending" if self._preserving_shutdown else "cancelled")
+            self._notify_state()
+            return
+
         try:
             eng = self.engine_factory(
                 url=url,
@@ -282,9 +292,9 @@ class BatchQueueRunner:
             )
             with self._lock:
                 self._active_engines[item_id] = eng
-            if self.is_paused:
-                eng.pause()
             eng.start()
+            if self.is_paused and not self._stop_event.is_set():
+                eng.pause()
             while not done_evt.wait(timeout=0.1):
                 if self._stop_event.is_set():
                     break
