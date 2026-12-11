@@ -1,7 +1,7 @@
 """
 Faqih Downloader (FD) — High-Performance Enterprise Modular Download Engine
 """
-__version__ = "2.0.2"
+__version__ = "2.1.0"
 
 import sys
 import importlib

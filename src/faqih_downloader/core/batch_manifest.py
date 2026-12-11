@@ -132,6 +132,7 @@ def deduplicate_destination_path(
         if key in reserved_lower:
             return True
         if check_disk and os.path.exists(p):
+            reserved_lower.add(key)
             return True
         return False
 

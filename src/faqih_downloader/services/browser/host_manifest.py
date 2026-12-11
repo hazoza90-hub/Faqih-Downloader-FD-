@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Any
 
 HOST_NAME = "com.faqihdownloader.host"
 HOST_DESCRIPTION = "Faqih Downloader (FD) Native Messaging Host"
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.1.0"
 
 LEGACY_HOST_NAME = "com.smartdownload.host"
 LEGACY_HOST_NAMES = ["com.smartdownload.host", "com.turbodownloader.host"]

@@ -14,7 +14,7 @@ try:
     from faqih_downloader.config import APP_VERSION
     from faqih_downloader.services.core_patch_updater import build_core_patch_zip
 except Exception:
-    APP_VERSION = "2.0.2"
+    APP_VERSION = "2.1.0"
     build_core_patch_zip = None
 
 REPO_OWNER = "hazoza90-hub"
@@ -23,44 +23,42 @@ TAG = f"v{APP_VERSION}"
 RELEASE_NAME = f"Faqih Downloader (FD) / فقيه التنزيلات (FD) {TAG}"
 
 RELEASE_BODY = rf"""# Faqih Downloader (FD) / فقيه التنزيلات (FD) {TAG}
-## الإصدار الجديد {TAG} — مُنزّل وسائط وفيديوهات متكامل وعالي السرعة
+## الإصدار الجديد {TAG} — محرك تحميل مرن واستيراد قوائم الدُفعات الضخمة
 
 ---
 
 ### 🌟 English Highlights
-Faqih Downloader (FD) {TAG} introduces a major update and architectural upgrade. It brings full-featured video downloading from leading social media platforms, a modern high-DPI frameless UI with Acrylic glass transparency, bilingual localization, and a streamlined Windows installer.
+Faqih Downloader (FD) {TAG} delivers major engine resilience upgrades and massive batch queue orchestration alongside its full-featured social media downloader, Acrylic frameless high-DPI UI, bilingual localization, and streamlined Windows installer.
 
-- **Multi-Platform Social Media Downloader**: Effortlessly download high-definition videos and audio from **YouTube, TikTok, Instagram, Facebook, X (formerly Twitter), and Reddit**.
-- **Bilingual Localization & Language Switcher (`🌐 العربية / English`)**: One-click dynamic language toggle between Arabic and English directly on the title bar, with complete bilingual translations, right-to-left layout adaptation, and persistent language preference.
-- **Multiple Download Links Detection Modal**: Intelligent extraction and presentation of multiple download candidates from web pages with interactive multi-selection, master select-all controls, file-type filtering badges, and batch download queuing.
-- **Transparent High-DPI Modern Icon**: Brand new pixel-perfect transparent application icon with full multi-resolution Windows support (16x16 up to 256x256).
-- **Optimized Ultra-Compact Installer**: Optimized payload bundling with bundled FFmpeg, Desktop & Start Menu shortcuts, auto-startup, and clean uninstaller.
-- **High-Performance Multi-Segment Engine**: Lightning-fast parallel chunk downloads with dynamic midpoint splitting, rate limiting, and auto-reassembly.
-- **Chrome & Edge Browser Integration**: Seamless native messaging extension integration with automatic one-click media capture.
-- **Instant Zero-Elevation Background Startup**: Multi-tiered instant startup on Windows boot (Run key, Scheduled Task, and Startup shortcut) with zero elevation, starting silently in the tray.
-- **Automatic `yt-dlp` Dynamic Self-Update Engine**: Automatically updates and loads the latest `yt-dlp` extractors in `%APPDATA%\SmartDownload\yt_dlp_plugin` without needing to rebuild or reinstall the `.exe`.
-- **Built-in Application Auto-Updater**: Checks GitHub Releases for new versions in the background and provides a one-click **[⬇ Update Now]** upgrade experience.
+#### 🚀 What's New in {TAG}
+- **Per-Host HTTP 429/503 AIMD Cooldown & `Retry-After` (`HostThrottleRegistry`)**: Shared thread-safe host throttling that parses both numeric seconds and RFC 7231 HTTP-date `Retry-After` headers, coalesces concurrent 429 waves, applies multiplicative connection step-down with safe gradual ramp-up, and tracks dynamic redirect hosts — ideal for `archive.org` and rate-limited CDNs.
+- **Long Network Outage Recovery & `.sd_parts` Preservation**: Automatically distinguishes local internet outages from single dead target servers via lightweight reachability probing; enters `"Waiting for network..."` (zeroing UI speed/ETA) across extended outages without consuming retry budget, preserves `.sd_parts` cleanly on pause and graceful shutdown, and fails fast immediately on permanent HTTP 404/410 responses.
+- **HTML / Cloudflare Response Guard**: Inspects response `Content-Type` and leading payload bytes across both `prober.py` and `chunk_worker.py` (keep-alive and `urllib` transport paths) to reject Cloudflare challenges and HTML error/verification pages masquerading as media or archive files — writing zero corrupted bytes to disk while still permitting explicit `.html`/`.htm`/`.txt` downloads.
+- **Massive Batch Manifest Import (JSON / CSV / TXT) & Virtualized Persistent Queue**: Import 3,000–50,000+ links with strict Windows filename/path sanitization, traversal blocking, exact subfolder preservation, deterministic `(2)` / `(3)` collision-free deduplication, SQLite WAL persistent checkpointing with crash recovery, and a paginated/virtualized Batch Queue UI panel with live progress sync and pause/resume/retry controls.
+
+#### Core Features & Packages
+- **Multi-Platform Social Media Downloader**: Download high-definition videos and audio from **YouTube, TikTok, Instagram, Facebook, X (formerly Twitter), and Reddit**.
+- **Bilingual Localization & Language Switcher (`🌐 العربية / English`)**: Instant dynamic Arabic/English toggle on the title bar with persistent preference.
+- **High-Performance Multi-Segment Engine**: Parallel chunked downloads with dynamic midpoint splitting, token-bucket rate limiting, and auto-reassembly.
+- **Chrome & Edge Browser Integration & Auto-Updater**: Seamless browser extension integration, background `yt-dlp` updates, and one-click OTA Core Patch updates.
 - **Distribution Packages**:
   - `FaqihDownloader-Setup.exe`: Full Windows installer with zero-elevation installation, bundled FFmpeg, Desktop & Start Menu shortcuts, auto-startup, and clean uninstaller.
   - `FaqihDownloader-CorePatch.zip`: Lightweight OTA core hot-patch update archive.
 
 ---
 
-### 🌟 أبرز مميزات الإصدار باللغة العربية
-يمثل الإصدار **فقيه التنزيلات (FD) {TAG}** نقلة نوعية وتطويراً شاملاً للهوية والأداء:
+### 🌟 أبرز مميزات الإصدار {TAG} باللغة العربية
+يُقدّم إصدار **فقيه التنزيلات (FD) {TAG}** ترقية هندسية كبرى في مرونة محرك التحميل وإدارة قوائم التنزيل الضخمة إلى جانب واجهته العصرية والتعريب الكامل:
 
-- **تحميل الفيديوهات من كافة منصات التواصل الاجتماعي**: دعم التحميل بأعلى جودة وصيغ متعددة من **تيك توك (TikTok)، إنستغرام (Instagram)، فيسبوك (Facebook)، إكس / تويتر (X/Twitter)، ريديت (Reddit)، ويوتيوب (YouTube)**.
-- **تعريب ثنائي اللغة متكامل ومفتاح تبديل فوري (`🌐 العربية / English`)**: زر تبديل ديناميكي فوري بين اللغتين العربية والإنجليزية في شريط العنوان مع تعريب شامل لكافة عناصر الواجهة ودعم اتجاه النصوص وحفظ اللغة المفضلة تلقائياً.
-- **نافذة ذكية لاكتشاف روابط التحميل المتعددة (Multiple Candidates Modal)**: استخراج ذكي لكافة روابط الملفات والوسائط القابلة للتحميل من صفحات الويب، مع إمكانية التحديد المتعدد، واختيار الكل، وفلترة الأنواع، وبدء التحميل الدفعي فوراً.
-- **تحديث ذاتي تلقائي لمحرك `yt-dlp` والبرنامج**: تحديث استخراج الفيديوهات تلقائياً في الخلفية مع نظام فحص وتحديث البرنامج بضغطة زر واحدة.
-- **أيقونة شفافة فائقة الدقة (High-DPI)**: تصميم احترافي حديث بخلفية شفافة يدعم كافة شاشات العرض بدقة كاملة من 16×16 وحتى 256×256 بكسل.
-- **مُثبّت فائق الرشاقة وصغير الحجم**: تقليل حجم ملف التثبيت عبر إزالة التكرار وربط التوافق ديناميكياً.
-- **تشغيل تلقائي فوري في الخلفية بدون صلاحيات مسؤول**: بدء تلقائي صامت في شريط المهام عند إقلاع ويندوز عبر منظومة ثلاثية موثوقة (Run Key و Scheduled Task واختصار Startup) دون الحاجة لأي صلاحيات إدارية (UAC-free).
-- **محرك تحميل خارق متعدد المسارات**: تجزئة ذكية ديناميكية للملفات أثناء التحميل لزيادة السرعة إلى أقصى حد ممكن مع إمكانية تحديد السرعة والإيقاف والاستئناف.
-- **تكامل متكامل مع متصفحات Chrome و Edge**: التقاط الروابط تلقائياً عبر إضافة المتصفح الرسمية.
-- **حزم التوزيع**:
-  - `FaqihDownloader-Setup.exe`: برنامج تثبيت سريع وسلس لا يتطلب صلاحيات مسؤول ويندوز مع دعم برمجية FFmpeg المدمجة، والاختصارات، وبدء التشغيل التلقائي، وإلغاء التثبيت النظيف.
-  - `FaqihDownloader-CorePatch.zip`: حزمة التحديث الفوري الخفيفة لتحديث البرنامج مباشرة وبسرعة فائقة.
+#### 🚀 الجديد في الإصدار {TAG}
+- **تهدئة ذكية وتقليص تكيّفي للاتصالات لكل مضيف (HTTP 429/503 AIMD + `Retry-After`)**: نظام مشترك يقرأ ترويسة `Retry-After` (بالثواني أو بصيغة التاريخ القياسية)، ويُوحّد موجات الاستجابة المتزامنة (429/503) لتقليص الاتصالات تلقائياً ثم رفعها تدريجياً بأمان، مع تتبع مضيف التحويلات الديناميكية — مثالي لمواقع مثل `archive.org`.
+- **الصمود أمام انقطاع الإنترنت الطويل وحفظ `.sd_parts`**: التمييز الذكي بين انقطاع الإنترنت الكلي وتعطّل خادم واحد فقط؛ يوقف المحرك الجلسة بأمان مع عبارة `"Waiting for network..."` دون استهلاك محاولات إعادة المحاولة، ويحفظ ملفات الأجزاء `.sd_parts` عند الإغلاق المنظّم، مع إنهاء فوري لأخطاء `404`/`410` الدائمة.
+- **درع الحماية ضد صفحات Cloudflare و HTML المزيفة**: فحص نوع المحتوى وبداية البيانات المستلمة لمنع حفظ صفحات التحقق أو أخطاء HTML كملفات وسائط أو أرشيف تالفة (مع السماح بتنزيل صفحات `.html`/`.htm`/`.txt` المطلوبة صراحةً).
+- **استيراد قوائم الدُفعات الضخمة (JSON / CSV / TXT) وصف انتظار دائم افتراضي**: استيراد آلاف الروابط (3,000 إلى +50,000 رابط) مع تعقيم صارم لمسارات ويندوز ومنع اختراق المسارات، والحفاظ على المجلدات الفرعية، ومنع تضارب الأسماء بترقيم حتمي `(2)` و `(3)`، وحفظ الحالة عبر SQLite WAL، وواجهة عرض مُصفّحة خفيفة مع تحديث لحظي للتقدم.
+
+#### حزم التوزيع
+- `FaqihDownloader-Setup.exe`: برنامج تثبيت سريع وسلس لا يتطلب صلاحيات مسؤول ويندوز مع برمجية FFmpeg المدمجة، والاختصارات، وبدء التشغيل التلقائي، وإلغاء التثبيت النظيف.
+- `FaqihDownloader-CorePatch.zip`: حزمة التحديث الفوري الخفيفة لتحديث البرنامج مباشرة وبسرعة فائقة.
 """
 
 

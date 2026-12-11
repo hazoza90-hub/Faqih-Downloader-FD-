@@ -15,7 +15,7 @@ except ImportError:
 
 APP_NAME = "Faqih Downloader (FD)"
 APP_ID = "FaqihDownloader"
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.1.0"
 APP_PUBLISHER = "Faqih Downloader Team"
 APP_URL = "https://github.com/hazoza90-hub/Faqih-Downloader-FD-"
 

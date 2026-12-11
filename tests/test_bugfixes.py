@@ -2965,7 +2965,7 @@ class TestClipboardPlatformFilteringAndSettings(unittest.TestCase):
 
 
 class TestMainToolbarCleanup(unittest.TestCase):
-    """Tests for main toolbar cleanup, version bump to 2.0.2, and file copy retry logic."""
+    """Tests for main toolbar cleanup, version bump to 2.1.0, and file copy retry logic."""
 
     def test_copy_file_with_retry_handles_transient_permission_error(self):
         """Verifies _copy_file_with_retry recovers from transient PermissionError."""
@@ -2986,17 +2986,17 @@ class TestMainToolbarCleanup(unittest.TestCase):
             self.assertEqual(call_count, 3)
             self.assertEqual(mock_term.call_count, 2)
 
-    def test_app_version_is_2_0_2(self):
-        """Verifies APP_VERSION has been bumped to 2.0.2 across modules."""
+    def test_app_version_is_2_1_0(self):
+        """Verifies APP_VERSION has been bumped to 2.1.0 across modules."""
         from faqih_downloader.config import APP_VERSION
         from faqih_downloader import __version__
         from faqih_downloader.installer.installer_registry import APP_VERSION as REG_VER
         from faqih_downloader.services.updater_service import APP_VERSION as UPD_VER
 
-        self.assertEqual(APP_VERSION, "2.0.2")
-        self.assertEqual(__version__, "2.0.2")
-        self.assertEqual(REG_VER, "2.0.2")
-        self.assertEqual(UPD_VER, "2.0.2")
+        self.assertEqual(APP_VERSION, "2.1.0")
+        self.assertEqual(__version__, "2.1.0")
+        self.assertEqual(REG_VER, "2.1.0")
+        self.assertEqual(UPD_VER, "2.1.0")
 
 
 class TestStartupAndWelcomeToastBugfixes(unittest.TestCase):

@@ -12,7 +12,7 @@ from typing import Dict, Any, Optional, Tuple
 APP_NAME = "Faqih Downloader (FD)"
 APP_TITLE = "Faqih Downloader (FD)"
 APP_ID = "SmartDownload"
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.1.0"
 APP_AUTHOR = "Faqih Downloader Team"
 GITHUB_REPO_OWNER = "hazoza90-hub"
 GITHUB_REPO_NAME = "Faqih-Downloader-FD-"

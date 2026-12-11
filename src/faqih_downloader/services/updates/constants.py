@@ -4,7 +4,7 @@ Application identity, version, and remote update API endpoint constants.
 
 APP_NAME = "Faqih Downloader (FD)"
 APP_ID = "SmartDownload"
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.1.0"
 
 GITHUB_REPO_OWNER = "hazoza90-hub"
 GITHUB_REPO_NAME = "Faqih-Downloader-FD-"

@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 9242
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.1.0"
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
